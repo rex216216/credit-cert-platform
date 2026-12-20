@@ -1,0 +1,42 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ApplyReadWriteApplications",
+      "Effect": "Allow",
+      "Action": ["dynamodb:GetItem", "dynamodb:UpdateItem"],
+      "Resource": "arn:aws:dynamodb:__REGION__:__ACCOUNT__:table/credit-cert-applications-__ENV__"
+    },
+    {
+      "Sid": "ApplyListUploadsToVerifySubmission",
+      "Effect": "Allow",
+      "Action": ["s3:ListBucket"],
+      "Resource": "arn:aws:s3:::credit-cert-uploads-__ENV__-__ACCOUNT__"
+    },
+    {
+      "Sid": "ApplyInvokeNotify",
+      "Effect": "Allow",
+      "Action": ["lambda:InvokeFunction"],
+      "Resource": "arn:aws:lambda:__REGION__:__ACCOUNT__:function:credit-cert-notify-__ENV__"
+    },
+    {
+      "Sid": "ApplyLogs",
+      "Effect": "Allow",
+      "Action": [
+        "logs:CreateLogGroup",
+        "logs:CreateLogStream",
+        "logs:PutLogEvents"
+      ],
+      "Resource": "arn:aws:logs:__REGION__:__ACCOUNT__:*"
+    },
+    {
+      "Sid": "ApplyNoCryptoNoKms",
+      "Effect": "Deny",
+      "Action": [
+        "kms:GenerateMac", "kms:VerifyMac", "kms:CreateKey",
+        "kms:DisableKey", "kms:ScheduleKeyDeletion"
+      ],
+      "Resource": "*"
+    }
+  ]
+}

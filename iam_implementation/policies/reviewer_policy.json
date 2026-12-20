@@ -1,0 +1,72 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ReviewerReadScoringRecords",
+      "Effect": "Allow",
+      "Action": ["s3:GetObject"],
+      "Resource": [
+        "arn:aws:s3:::credit-cert-scoring-__ENV__-__ACCOUNT__",
+        "arn:aws:s3:::credit-cert-scoring-__ENV__-__ACCOUNT__/*"
+      ]
+    },
+    {
+      "Sid": "ReviewerListScoringForAssignedCompanies",
+      "Effect": "Allow",
+      "Action": ["s3:ListBucket"],
+      "Resource": [
+        "arn:aws:s3:::credit-cert-scoring-__ENV__-__ACCOUNT__"
+      ],
+      "Condition": {
+        "StringLike": {
+          "s3:prefix": ["${aws:PrincipalTag/assigned_companies}/*"]
+        }
+      }
+    },
+    {
+      "Sid": "ReviewerReadUploadsForAssignedCompanies",
+      "Effect": "Allow",
+      "Action": ["s3:GetObject"],
+      "Resource": [
+        "arn:aws:s3:::credit-cert-uploads-__ENV__-__ACCOUNT__/${aws:PrincipalTag/assigned_companies}/*"
+      ]
+    },
+    {
+      "Sid": "ReviewerListUploadsForAssignedCompanies",
+      "Effect": "Allow",
+      "Action": ["s3:ListBucket"],
+      "Resource": [
+        "arn:aws:s3:::credit-cert-uploads-__ENV__-__ACCOUNT__"
+      ],
+      "Condition": {
+        "StringLike": {
+          "s3:prefix": ["${aws:PrincipalTag/assigned_companies}/*"]
+        }
+      }
+    },
+    {
+      "Sid": "ReviewerReadWriteApplications",
+      "Effect": "Allow",
+      "Action": ["dynamodb:GetItem", "dynamodb:UpdateItem", "dynamodb:Query"],
+      "Resource": "arn:aws:dynamodb:__REGION__:__ACCOUNT__:table/credit-cert-applications-__ENV__"
+    },
+    {
+      "Sid": "ReviewerTriggerReviewDecision",
+      "Effect": "Allow",
+      "Action": ["execute-api:Invoke"],
+      "Resource": "arn:aws:execute-api:__REGION__:__ACCOUNT__:__API_ID__/__ENV__/POST/v1/reviewer/decide"
+    },
+    {
+      "Sid": "ReviewerMustNotIssueCertificates",
+      "Effect": "Deny",
+      "Action": ["kms:GenerateMac", "kms:CreateKey"],
+      "Resource": "*"
+    },
+    {
+      "Sid": "ReviewerMustNotDeleteDocuments",
+      "Effect": "Deny",
+      "Action": ["s3:DeleteObject", "s3:DeleteObjectVersion"],
+      "Resource": "*"
+    }
+  ]
+}

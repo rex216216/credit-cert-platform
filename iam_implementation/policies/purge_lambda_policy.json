@@ -1,0 +1,33 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "PurgeDeleteUploadsOnly",
+      "Effect": "Allow",
+      "Action": ["s3:DeleteObject", "s3:DeleteObjectVersion"],
+      "Resource": "arn:aws:s3:::credit-cert-uploads-__ENV__-__ACCOUNT__/*"
+    },
+    {
+      "Sid": "PurgeUpdateApplications",
+      "Effect": "Allow",
+      "Action": ["dynamodb:UpdateItem"],
+      "Resource": "arn:aws:dynamodb:__REGION__:__ACCOUNT__:table/credit-cert-applications-__ENV__"
+    },
+    {
+      "Sid": "PurgeLogs",
+      "Effect": "Allow",
+      "Action": ["logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents"],
+      "Resource": "arn:aws:logs:__REGION__:__ACCOUNT__:*"
+    },
+    {
+      "Sid": "PurgeNoCryptoNoResults",
+      "Effect": "Deny",
+      "Action": [
+        "kms:GenerateMac", "kms:VerifyMac", "kms:CreateKey",
+        "kms:DisableKey", "kms:ScheduleKeyDeletion",
+        "s3:PutObject"
+      ],
+      "Resource": "*"
+    }
+  ]
+}

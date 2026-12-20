@@ -1,0 +1,40 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ExpiryDisableAndDeleteKeys",
+      "Effect": "Allow",
+      "Action": [
+        "kms:DisableKey",
+        "kms:ScheduleKeyDeletion",
+        "kms:DescribeKey"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {"aws:ResourceTag/project": "credit-cert"}
+      }
+    },
+    {
+      "Sid": "ExpiryScanAndMarkMapping",
+      "Effect": "Allow",
+      "Action": ["dynamodb:Scan", "dynamodb:UpdateItem"],
+      "Resource": "arn:aws:dynamodb:__REGION__:__ACCOUNT__:table/credit-cert-mapping-__ENV__"
+    },
+    {
+      "Sid": "ExpiryLogs",
+      "Effect": "Allow",
+      "Action": [
+        "logs:CreateLogGroup",
+        "logs:CreateLogStream",
+        "logs:PutLogEvents"
+      ],
+      "Resource": "arn:aws:logs:__REGION__:__ACCOUNT__:*"
+    },
+    {
+      "Sid": "ExpiryMustNotIssue",
+      "Effect": "Deny",
+      "Action": ["kms:GenerateMac", "kms:CreateKey"],
+      "Resource": "*"
+    }
+  ]
+}

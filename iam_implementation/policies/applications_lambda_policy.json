@@ -1,0 +1,42 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ApplicationsReadWriteApplicationsTable",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:GetItem",
+        "dynamodb:PutItem",
+        "dynamodb:UpdateItem",
+        "dynamodb:Scan",
+        "dynamodb:Query"
+      ],
+      "Resource": "arn:aws:dynamodb:__REGION__:__ACCOUNT__:table/credit-cert-applications-__ENV__"
+    },
+    {
+      "Sid": "ApplicationsLogs",
+      "Effect": "Allow",
+      "Action": [
+        "logs:CreateLogGroup",
+        "logs:CreateLogStream",
+        "logs:PutLogEvents"
+      ],
+      "Resource": "arn:aws:logs:__REGION__:__ACCOUNT__:*"
+    },
+    {
+      "Sid": "ApplicationsNoCryptoNoStorage",
+      "Effect": "Deny",
+      "Action": [
+        "kms:GenerateMac", "kms:VerifyMac", "kms:CreateKey",
+        "kms:DisableKey", "kms:ScheduleKeyDeletion"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "ApplicationsDenyS3",
+      "Effect": "Deny",
+      "Action": ["s3:*"],
+      "Resource": "*"
+    }
+  ]
+}

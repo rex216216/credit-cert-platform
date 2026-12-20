@@ -1,0 +1,408 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Credit Rating Certificate system — SAM template for AWS Infrastructure
+  Composer (formerly Application Composer).
+
+  Open in Infrastructure Composer: Create application -> Template pane ->
+  paste this -> switch to Canvas to see the architecture diagram.
+
+  All names below are the EXACT names the Python provisioners create
+  (env=dev, account=YOUR_ACCOUNT_ID), so the canvas matches your live console.
+  This file is for DIAGRAMMING only — do not deploy it over your live stack
+  (your real infra is created by provision_storage / provision_network /
+  provision_iam / provision_workflow / provision_cognito / provision_cloudfront).
+
+  Two authorizers on ONE API Gateway (this was the key correction):
+    - cognito-user-authorizer (COGNITO_USER_POOLS) -> workflow routes
+    - bank-ip-authorizer (REQUEST Lambda + API key)  -> POST /v1/verify
+  Only credit-cert-issue-dev may call KMS GenerateMac.
+
+Globals:
+  Function:
+    Runtime: python3.12
+    MemorySize: 256
+    Timeout: 30
+
+Resources:
+
+  # ============================ EDGE / WEB ============================
+  WebBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: credit-cert-web-dev-123456789012
+      Tags: [{ Key: project, Value: credit-cert }]
+
+  CloudFrontOAC:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: credit-cert-oac-dev
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  CloudFrontDistribution:
+    Type: AWS::CloudFront::Distribution
+    DependsOn: [WebBucket, CloudFrontOAC]
+    Properties:
+      DistributionConfig:
+        CallerReference: credit-cert-dev
+        Comment: credit-cert web app (dev)
+        Enabled: true
+        HttpVersion: http2
+        PriceClass: PriceClass_100
+        DefaultRootObject: index.html
+        Origins:
+          - Id: S3Origin
+            DomainName: !GetAtt WebBucket.RegionalDomainName
+            OriginAccessControlId: !GetAtt CloudFrontOAC.Id
+            S3OriginConfig: { OriginAccessIdentity: "" }
+        DefaultCacheBehavior:
+          TargetOriginId: S3Origin
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods: { Items: [GET, HEAD], Quantity: 2 }
+          ForwardedValues: { QueryString: false }
+        CustomErrorResponses:
+          { Items:
+              [{ ErrorCode: 403, ResponseCode: 200, ResponsePagePath: /index.html },
+               { ErrorCode: 404, ResponseCode: 200, ResponsePagePath: /index.html }],
+            Quantity: 2 }
+
+  # ============================ AUTH (Cognito) ============================
+  CognitoUserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: credit-cert-dev
+      UsernameAttributes: [email]
+      AutoVerifiedAttributes: [email]
+      UserPoolTags: { project: credit-cert, env: dev }
+      Schema:
+        - { Name: email, Required: true, Mutable: true, AttributeDataType: String }
+        - { Name: company_id, Required: false, Mutable: true, AttributeDataType: String }
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 8
+          RequireUppercase: true
+          RequireNumbers: true
+          RequireSymbols: true
+
+  CognitoAppClient:
+    Type: AWS::Cognito::UserPoolClient
+    DependsOn: CognitoUserPool
+    Properties:
+      UserPoolId: !Ref CognitoUserPool
+      ClientName: credit-cert-web-dev
+      GenerateSecret: false
+      ExplicitAuthFlows:
+        - ALLOW_USER_SRP_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+        - ALLOW_ADMIN_USER_PASSWORD_AUTH
+      PreventUserExistenceErrors: ENABLED
+      SupportedIdentityProviders: [COGNITO]
+      # Groups created on the pool: SME, Employee, Reviewer, Bank
+
+  # ============================ API GATEWAY (shared) ============================
+  RestApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      StageName: dev
+      Description: "credit-cert-api-dev (REGIONAL). Two authorizers: Cognito (workflow) + bank-ip-authorizer (REQUEST Lambda, verify)"
+      Auth:
+        DefaultAuthorizer: CognitoAuthorizer
+        Authorizers:
+          CognitoAuthorizer:
+            UserPoolArn: !GetAtt CognitoUserPool.Arn
+          BankAuthorizer:
+            FunctionArn: !GetAtt AuthorizerFunction.Arn
+            AuthorizerPayloadType: REQUEST
+            Identity: { Header: x-api-key, ReauthorizeEvery: 0 }
+
+  ApiAccessLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/apigateway/credit-cert-dev
+
+  # Bank verify throttle + quota (per credential)
+  VerifyUsagePlan:
+    Type: AWS::ApiGateway::UsagePlan
+    DependsOn: RestApi
+    Properties:
+      UsagePlanName: bank-verify-plan-dev
+      Throttle: { BurstLimit: 20, RateLimit: 10 }
+      Quota: { Limit: 10000, Period: DAY }
+
+  BankApiKey:
+    Type: AWS::ApiGateway::ApiKey
+    DependsOn: VerifyUsagePlan
+    Properties:
+      Name: bank-demo-key-dev
+      Enabled: true
+
+  # ---- OPTIONAL perimeter layers are NOT in the default demo ----
+  # The one-shot deploy uses -SkipWaf and runs WITHOUT --with-vpc, so WAF and
+  # VPC are deliberately omitted here to match what is actually deployed AND
+  # the Mermaid diagram. If you deployed with those flags, tell me and I'll add
+  # them back: WAFv2 Web ACL credit-cert-waf-dev (managed rules + rate-limit
+  # 300) and/or credit-cert-vpc-dev 10.10.0.0/16 (private subnet + VPC endpoints).
+
+  # ============================ DATA STORAGE ============================
+  UploadsBucket:
+    Type: AWS::S3::Bucket
+    Properties: { BucketName: credit-cert-uploads-dev-123456789012 }
+  ScoringBucket:
+    Type: AWS::S3::Bucket
+    Properties: { BucketName: credit-cert-scoring-dev-123456789012 }
+  ResultsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: credit-cert-results-dev-123456789012
+      LifecycleConfiguration:
+        Rules: [{ Id: expire-result-zips, Status: Enabled, ExpirationInDays: 2 }]
+  BankBucket:
+    Type: AWS::S3::Bucket
+    Properties: { BucketName: credit-cert-bank-dev-123456789012 }
+
+  MappingTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: credit-cert-mapping-dev
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions: [{ AttributeName: company_id, AttributeType: S }]
+      KeySchema: [{ AttributeName: company_id, KeyType: HASH }]
+      SSESpecification: { Enabled: true, SSEType: KMS }
+      PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: true }
+
+  ApplicationsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: credit-cert-applications-dev
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: application_id, AttributeType: S }
+        - { AttributeName: company_id, AttributeType: S }
+      KeySchema: [{ AttributeName: application_id, KeyType: HASH }]
+      GlobalSecondaryIndexes:
+        - IndexName: company_id-index
+          KeySchema: [{ AttributeName: company_id, KeyType: HASH }]
+          Projection: { ProjectionType: ALL }
+      SSESpecification: { Enabled: true, SSEType: KMS }
+      PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: true }
+
+  BankRegistryTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: credit-cert-banks-dev
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: bank_id, AttributeType: S }
+        - { AttributeName: api_key_id, AttributeType: S }
+      KeySchema: [{ AttributeName: bank_id, KeyType: HASH }]
+      GlobalSecondaryIndexes:
+        - IndexName: api_key_id-index
+          KeySchema: [{ AttributeName: api_key_id, KeyType: HASH }]
+          Projection: { ProjectionType: ALL }
+      SSESpecification: { Enabled: true, SSEType: KMS }
+
+  # ============================ CRYPTO (KMS) ============================
+  CompanyKmsKey:
+    Type: AWS::KMS::Key
+    Properties:
+      Description: "HMAC key for ONE company (in reality: one per company)"
+      KeyUsage: GENERATE_VERIFY_MAC
+      KeySpec: HMAC_256
+      Tags: [{ Key: project, Value: credit-cert }]
+
+  CompanyKmsAlias:
+    Type: AWS::KMS::Alias
+    DependsOn: CompanyKmsKey
+    Properties:
+      AliasName: alias/credit-cert-DEMO-C001
+      TargetKeyId: !Ref CompanyKmsKey
+
+  # ============================ INTEGRATION ============================
+  ExpirySchedule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: credit-cert-expiry-dev
+      Description: "Daily sweep: disable + schedule deletion of expired KMS keys"
+      ScheduleExpression: rate(1 day)
+      Targets:
+        - Arn: !GetAtt ExpiryFunction.Arn
+          Id: expiry-lambda
+
+  SesSenderIdentity:
+    Type: AWS::SES::EmailIdentity
+    Properties:
+      EmailIdentity: notifications@credit-cert.example
+
+  # ============================ LAMBDAS — network / crypto ============================
+  AuthorizerFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: [BankRegistryTable]
+    Properties:
+      FunctionName: credit-cert-bank-authorizer-dev
+      Handler: authorizer_handler.lambda_handler
+      CodeUri: ../network_implementation/lambdas
+      Description: "REQUEST authorizer for /v1/verify: resolves bank by api_key_id GSI, checks IP allowlist + optional mTLS subject"
+      Environment:
+        Variables: { BANK_REGISTRY_TABLE: !Ref BankRegistryTable, ENV: dev }
+
+  VerifyFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: [CompanyKmsKey, MappingTable]
+    Properties:
+      FunctionName: credit-cert-verify-dev
+      Handler: verify_handler.lambda_handler
+      CodeUri: ../network_implementation/lambdas
+      Description: "Stateless KMS VerifyMac via crypto_core; returns {valid:false} opaquely on ANY failure (never disables a key)"
+      Environment:
+        Variables: { MAPPING_TABLE_NAME: !Ref MappingTable, ENV: dev }
+      Events:
+        VerifyRoute:
+          Type: Api
+          Properties:
+            RestApiId: !Ref RestApi
+            Path: /v1/verify
+            Method: POST
+            Auth: { Authorizer: BankAuthorizer }   # also requires x-api-key (UsagePlan/BankApiKey)
+
+  # ============================ LAMBDAS — workflow ============================
+  ApplicationsFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: [ApplicationsTable]
+    Properties:
+      FunctionName: credit-cert-applications-dev
+      Handler: applications_handler.handler
+      CodeUri: ../files_implemented/lambdas
+      Events:
+        PostApplications:
+          Type: Api
+          Properties: { RestApiId: !Ref RestApi, Path: /v1/applications, Method: POST }
+        GetStatus:
+          Type: Api
+          Properties: { RestApiId: !Ref RestApi, Path: /v1/applications/status, Method: GET }
+
+  UploadFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: [UploadsBucket, ScoringBucket]
+    Properties:
+      FunctionName: credit-cert-upload-dev
+      Handler: upload_handler.handler
+      CodeUri: ../files_implemented/lambdas
+      Events:
+        PutUpload:    { Type: Api, Properties: { RestApiId: !Ref RestApi, Path: /v1/upload, Method: PUT } }
+        DeleteUpload: { Type: Api, Properties: { RestApiId: !Ref RestApi, Path: /v1/upload, Method: DELETE } }
+        GetDocuments: { Type: Api, Properties: { RestApiId: !Ref RestApi, Path: /v1/documents, Method: GET } }
+        GetScoring:   { Type: Api, Properties: { RestApiId: !Ref RestApi, Path: /v1/scoring, Method: GET } }
+
+  ApplyFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: [ApplicationsTable, NotifyFunction]
+    Properties:
+      FunctionName: credit-cert-apply-dev
+      Handler: apply_handler.handler
+      CodeUri: ../files_implemented/lambdas
+      Events:
+        Apply: { Type: Api, Properties: { RestApiId: !Ref RestApi, Path: /v1/apply, Method: POST } }
+
+  EmployeeFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: [ScoringBucket, ApplicationsTable]
+    Properties:
+      FunctionName: credit-cert-employee-dev
+      Handler: employee_handler.handler
+      CodeUri: ../files_implemented/lambdas
+      Events:
+        Score: { Type: Api, Properties: { RestApiId: !Ref RestApi, Path: /v1/employee/score, Method: POST } }
+
+  ReviewerFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: [ApplicationsTable, ResultFunction, PurgeFunction, NotifyFunction]
+    Properties:
+      FunctionName: credit-cert-reviewer-dev
+      Handler: reviewer_handler.handler
+      CodeUri: ../files_implemented/lambdas
+      Description: "On APPROVED: async-invokes result/purge/notify"
+      Events:
+        Decide: { Type: Api, Properties: { RestApiId: !Ref RestApi, Path: /v1/reviewer/decide, Method: POST } }
+
+  ResultFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: [IssueFunction, ResultsBucket, ApplicationsTable, SesSenderIdentity]
+    Properties:
+      FunctionName: credit-cert-result-dev
+      Timeout: 90
+      Handler: result_handler.handler
+      CodeUri: ../files_implemented/lambdas
+      Description: "Builds Result.json (LEI + cert, no tag) + Result.txt (tag only); 48h presigned URL; then notify"
+
+  PurgeFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: [UploadsBucket]
+    Properties:
+      FunctionName: credit-cert-purge-dev
+      Handler: purge_handler.handler
+      CodeUri: ../files_implemented/lambdas
+      Description: "Deletes uploads after approval (cleanup)"
+
+  NotifyFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: [SesSenderIdentity]
+    Properties:
+      FunctionName: credit-cert-notify-dev
+      Handler: notify_handler.handler
+      CodeUri: ../files_implemented/lambdas
+      Description: "Sends the result-link email via SES"
+
+  # ---- THE single GenerateMac holder ----
+  IssueFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: [IssueRole, CompanyKmsKey, MappingTable, ApplicationsTable, ScoringBucket]
+    Properties:
+      FunctionName: credit-cert-issue-dev
+      Timeout: 60
+      Handler: issue_handler.handler
+      CodeUri: ../files_implemented/lambdas
+      Role: !GetAtt IssueRole.Arn
+      Description: >-
+        ONLY Lambda with kms:GenerateMac + mapping writes. Requires a reviewed
+        scoring record before issuing. Bundles crypto_core.
+
+  ExpiryFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: [MappingTable, CompanyKmsKey]
+    Properties:
+      FunctionName: credit-cert-expiry-dev
+      Handler: expiry_lambda.lambda_handler
+      CodeUri: ../files_implemented/crypto_core
+      Description: "EventBridge-driven; only other place (besides rotation) that may disable a KMS key"
+
+  # ============================ IAM (representative) ============================
+  IssueRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: credit-cert-issue-role-dev
+      Description: >-
+        credit-cert-issue-role-dev — sole holder of kms:GenerateMac. Every other
+        role (incl. admin/staff/reviewer) explicitly DENIES GenerateMac.
+        17 roles total: 5 human (sme, staff, bank, admin, reviewer) + 12 Lambda
+        execution roles (verify, issue, expiry, authorizer, result, purge,
+        notify, applications, upload, apply, employee, reviewer_handler).
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: credit-cert-issue-role-dev-policy
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: IssueGenerateMacAndRotateOnTaggedKeys
+                Effect: Allow
+                Action: [kms:GenerateMac, kms:DisableKey, kms:DescribeKey, kms:ScheduleKeyDeletion]
+                Resource: "*"
+                Condition: { StringEquals: { "aws:ResourceTag/project": credit-cert } }
+              - { Effect: Allow, Action: [logs:CreateLogGroup, logs:CreateLogStream, logs:PutLogEvents], Resource: "*" }

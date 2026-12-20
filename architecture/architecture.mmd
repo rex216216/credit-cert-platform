@@ -1,0 +1,100 @@
+flowchart LR
+    %% ============ CLIENT / EDGE ============
+    User(["👤 User<br/>SME · Employee · Reviewer"])
+    Bank(["🏦 Bank"])
+    CF["CloudFront<br/>YOUR_CLOUDFRONT_DOMAIN"]
+    Web[("S3 web bucket<br/>credit-cert-web-dev-YOUR_ACCOUNT_ID")]
+    SPA["React + Amplify SPA<br/>cognito:groups drives the view"]
+    Web --> CF
+    CF --> SPA
+    User --> CF
+
+    %% ============ AUTH ============
+    Cog[("Cognito User Pool<br/>credit-cert-dev<br/>groups: SME · Employee · Reviewer · Bank")]
+    SPA -. "JWT (cognito:groups)" .-> Cog
+
+    %% ============ API GATEWAY (shared, 2 authorizers) ============
+    subgraph APIGW["API Gateway · credit-cert-api-dev (REGIONAL)"]
+      direction TB
+      WF["Workflow routes<br/>/v1/applications · /upload · /documents<br/>/scoring · /apply · /employee/score · /reviewer/decide<br/>→ Cognito authorizer"]
+      VR["POST /v1/verify · GET /v1/health<br/>→ bank-ip-authorizer + x-api-key"]
+      UP["Usage plan bank-verify-plan-dev<br/>rate 10 · burst 20 · quota 10000/day"]
+      APIK["API key bank-demo-key-dev"]
+      VR --> UP --> APIK
+    end
+    SPA --> WF
+    WF -. "Cognito JWT" .-> Cog
+    Bank -. "x-api-key" .-> VR
+
+    %% ============ WORKFLOW LAMBDAS ============
+    subgraph WL["Workflow Lambdas · Cognito groups + IAM enforced"]
+      direction TB
+      APP["applications"]
+      UPL["upload"]
+      EMP["employee"]
+      REV["reviewer"]
+      APL["apply"]
+    end
+    WF --> APP & UPL & EMP & REV & APL
+
+    %% ============ ASYNC FAN-OUT ON APPROVED ============
+    RES["result · timeout 90<br/>Result.json (LEI + cert, no tag) + Result.txt (tag only)"]
+    ISS["★ issue · timeout 60<br/>ONLY kms:GenerateMac + mapping write"]
+    PRG["purge"]
+    NTF["notify"]
+    REV == "APPROVED" ==> RES
+    REV == "APPROVED" ==> PRG
+    REV == "APPROVED" ==> NTF
+    RES ==> ISS
+    RES ==> NTF
+    APL --> NTF
+
+    %% ============ NETWORK / CRYPTO LAMBDAS ============
+    AUTHZ["credit-cert-bank-authorizer<br/>REQUEST · IP allowlist + optional mTLS<br/>GSI lookup on api_key_id (raw key never stored)"]
+    VER["verify · KMS VerifyMac · stateless<br/>returns {valid:false} on ANY failure (never disables a key)"]
+    VR --> AUTHZ --> VER
+
+    %% ============ DATA ============
+    subgraph DATA["Data storage"]
+      direction TB
+      Uploads[("S3 uploads")]
+      Scoring[("S3 scoring")]
+      Results[("S3 results · 48h lifecycle")]
+      BankB[("S3 bank")]
+      AppsT[("DynamoDB applications<br/>state machine · company_id GSI")]
+      MapT[("DynamoDB mapping<br/>company_id → keyId · SECURITY-CRITICAL")]
+      BanksT[("DynamoDB banks<br/>api_key_id GSI")]
+    end
+    UPL --> Uploads
+    EMP --> Scoring
+    ISS --> Scoring
+    APP --> AppsT
+    ISS --> AppsT
+    RES --> Results
+    AUTHZ --> BanksT
+    VER --> MapT
+    ISS --> MapT
+
+    %% ============ CRYPTO ============
+    KMS{{"KMS HMAC key<br/>one per company · alias/credit-cert-{company_id}<br/>tag project=credit-cert"}}
+    ISS == "GenerateMac" ==> KMS
+    VER == "VerifyMac" ==> KMS
+    PRG -. "deletes" .-> Uploads
+    RES -. "presigned URL (48h)" .-> Results
+
+    %% ============ INTEGRATION ============
+    EB[/"EventBridge<br/>credit-cert-expiry-dev · rate(1 day)"/]
+    EXP["expiry lambda<br/>disable + schedule-delete key"]
+    EB --> EXP
+    EXP --> KMS
+    EXP --> MapT
+    SES[("Amazon SES")]
+    NTF --> SES
+
+    %% ============ STYLES ============
+    classDef sec fill:#ffe0e0,stroke:#c0392b,stroke-width:2px,color:#000
+    classDef key fill:#fff7cc,stroke:#b7950b,stroke-width:2px,color:#000
+    classDef data fill:#e8f4f8,stroke:#2e86c1,color:#000
+    class ISS sec
+    class KMS,MapT key
+    class Uploads,Scoring,Results,BankB,AppsT,BanksT,Web data

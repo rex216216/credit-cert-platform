@@ -1,0 +1,52 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ReviewerHandlerReadWriteApplications",
+      "Effect": "Allow",
+      "Action": ["dynamodb:GetItem", "dynamodb:UpdateItem"],
+      "Resource": "arn:aws:dynamodb:__REGION__:__ACCOUNT__:table/credit-cert-applications-__ENV__"
+    },
+    {
+      "Sid": "ReviewerHandlerReadScoring",
+      "Effect": "Allow",
+      "Action": ["s3:GetObject", "s3:HeadObject", "s3:PutObject"],
+      "Resource": [
+        "arn:aws:s3:::credit-cert-scoring-__ENV__-__ACCOUNT__",
+        "arn:aws:s3:::credit-cert-scoring-__ENV__-__ACCOUNT__/*"
+      ]
+    },
+    {
+      "Sid": "ReviewerHandlerInvokeResultPurgeNotify",
+      "Effect": "Allow",
+      "Action": ["lambda:InvokeFunction"],
+      "Resource": [
+        "arn:aws:lambda:__REGION__:__ACCOUNT__:function:credit-cert-result-__ENV__",
+        "arn:aws:lambda:__REGION__:__ACCOUNT__:function:credit-cert-purge-__ENV__",
+        "arn:aws:lambda:__REGION__:__ACCOUNT__:function:credit-cert-notify-__ENV__"
+      ]
+    },
+    {
+      "Sid": "ReviewerHandlerLogs",
+      "Effect": "Allow",
+      "Action": [
+        "logs:CreateLogGroup",
+        "logs:CreateLogStream",
+        "logs:PutLogEvents"
+      ],
+      "Resource": "arn:aws:logs:__REGION__:__ACCOUNT__:*"
+    },
+    {
+      "Sid": "ReviewerHandlerCannotGenerateMac",
+      "Effect": "Deny",
+      "Action": ["kms:GenerateMac", "kms:CreateKey"],
+      "Resource": "*"
+    },
+    {
+      "Sid": "ReviewerHandlerCannotDeleteDocuments",
+      "Effect": "Deny",
+      "Action": ["s3:DeleteObject", "s3:DeleteObjectVersion"],
+      "Resource": "*"
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "AdminManageResources",
+      "Effect": "Allow",
+      "Action": [
+        "s3:List*",
+        "s3:GetBucket*",
+        "s3:PutBucket*",
+        "dynamodb:DescribeTable",
+        "dynamodb:ListTables",
+        "kms:CreateKey",
+        "kms:DisableKey",
+        "kms:DescribeKey",
+        "kms:ListKeys",
+        "kms:ListAliases",
+        "cloudtrail:LookupEvents",
+        "cloudtrail:GetTrailStatus",
+        "logs:GetLogEvents",
+        "logs:FilterLogEvents",
+        "iam:GetRole",
+        "iam:GetPolicy",
+        "iam:ListRoles",
+        "iam:ListPolicies"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "AdminMustNotForgeCertificates",
+      "Effect": "Deny",
+      "Action": ["kms:GenerateMac"],
+      "Resource": "*"
+    }
+  ]
+}

@@ -1,0 +1,40 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "BankVerifyOnly",
+      "Effect": "Allow",
+      "Action": ["execute-api:Invoke"],
+      "Resource": "arn:aws:execute-api:__REGION__:__ACCOUNT__:__API_ID__/__ENV__/POST/v1/verify"
+    },
+    {
+      "Sid": "BankUploadResultFiles",
+      "Effect": "Allow",
+      "Action": ["s3:PutObject", "s3:GetObject", "s3:ListBucket"],
+      "Resource": [
+        "arn:aws:s3:::credit-cert-bank-__ENV__-__ACCOUNT__",
+        "arn:aws:s3:::credit-cert-bank-__ENV__-__ACCOUNT__/*"
+      ]
+    },
+    {
+      "Sid": "BankNoOtherBackendAccess",
+      "Effect": "Deny",
+      "Action": [
+        "s3:GetObject",
+        "s3:PutObject",
+        "s3:DeleteObject",
+        "s3:ListBucket"
+      ],
+      "NotResource": [
+        "arn:aws:s3:::credit-cert-bank-__ENV__-__ACCOUNT__",
+        "arn:aws:s3:::credit-cert-bank-__ENV__-__ACCOUNT__/*"
+      ]
+    },
+    {
+      "Sid": "BankNoDataStoreOrKms",
+      "Effect": "Deny",
+      "Action": ["dynamodb:*", "kms:*", "lambda:InvokeFunction"],
+      "Resource": "*"
+    }
+  ]
+}

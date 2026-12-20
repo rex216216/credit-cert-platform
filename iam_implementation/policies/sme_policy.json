@@ -1,0 +1,52 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "SmeReadWriteOwnPrefixOnly",
+      "Effect": "Allow",
+      "Action": ["s3:PutObject", "s3:GetObject", "s3:DeleteObject"],
+      "Resource": "arn:aws:s3:::credit-cert-uploads-__ENV__-__ACCOUNT__/${aws:PrincipalTag/company_id}/*"
+    },
+    {
+      "Sid": "SmeListOwnPrefixOnly",
+      "Effect": "Allow",
+      "Action": ["s3:ListBucket"],
+      "Resource": "arn:aws:s3:::credit-cert-uploads-__ENV__-__ACCOUNT__",
+      "Condition": {
+        "StringLike": {
+          "s3:prefix": ["${aws:PrincipalTag/company_id}/*"]
+        }
+      }
+    },
+    {
+      "Sid": "SmeReadOwnResults",
+      "Effect": "Allow",
+      "Action": ["s3:GetObject"],
+      "Resource": "arn:aws:s3:::credit-cert-results-__ENV__-__ACCOUNT__/${aws:PrincipalTag/company_id}/*"
+    },
+    {
+      "Sid": "SmeReadOwnApplications",
+      "Effect": "Allow",
+      "Action": ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:Scan"],
+      "Resource": "arn:aws:dynamodb:__REGION__:__ACCOUNT__:table/credit-cert-applications-__ENV__"
+    },
+    {
+      "Sid": "SmeWorkflowApi",
+      "Effect": "Allow",
+      "Action": ["execute-api:Invoke"],
+      "Resource": [
+        "arn:aws:execute-api:__REGION__:__ACCOUNT__:__API_ID__/__ENV__/POST/v1/applications",
+        "arn:aws:execute-api:__REGION__:__ACCOUNT__:__API_ID__/__ENV__/GET/v1/applications/status",
+        "arn:aws:execute-api:__REGION__:__ACCOUNT__:__API_ID__/__ENV__/PUT/v1/upload",
+        "arn:aws:execute-api:__REGION__:__ACCOUNT__:__API_ID__/__ENV__/DELETE/v1/upload",
+        "arn:aws:execute-api:__REGION__:__ACCOUNT__:__API_ID__/__ENV__/POST/v1/apply"
+      ]
+    },
+    {
+      "Sid": "SmeNoBackendAccess",
+      "Effect": "Deny",
+      "Action": ["kms:*", "lambda:InvokeFunction"],
+      "Resource": "*"
+    }
+  ]
+}

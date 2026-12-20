@@ -1,0 +1,34 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "AuthorizerReadBankRegistryOnly",
+      "Effect": "Allow",
+      "Action": ["dynamodb:GetItem", "dynamodb:Scan", "dynamodb:Query"],
+      "Resource": [
+        "arn:aws:dynamodb:__REGION__:__ACCOUNT__:table/credit-cert-banks-__ENV__",
+        "arn:aws:dynamodb:__REGION__:__ACCOUNT__:table/credit-cert-banks-__ENV__/index/*"
+      ]
+    },
+    {
+      "Sid": "AuthorizerLogs",
+      "Effect": "Allow",
+      "Action": [
+        "logs:CreateLogGroup",
+        "logs:CreateLogStream",
+        "logs:PutLogEvents"
+      ],
+      "Resource": "arn:aws:logs:__REGION__:__ACCOUNT__:*"
+    },
+    {
+      "Sid": "AuthorizerNoCryptoNoStorage",
+      "Effect": "Deny",
+      "Action": [
+        "kms:GenerateMac", "kms:VerifyMac", "kms:CreateKey",
+        "kms:DisableKey", "kms:ScheduleKeyDeletion",
+        "s3:*"
+      ],
+      "Resource": "*"
+    }
+  ]
+}
